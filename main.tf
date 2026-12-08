@@ -240,7 +240,9 @@ resource "aws_db_instance" "main" {
   publicly_accessible                 = false
   storage_encrypted                   = true
   kms_key_id                          = aws_kms_key.main.arn
-  skip_final_snapshot                 = false
+    skip_final_snapshot                 = false
+  deletion_protection                 = true
+  auto_minor_version_upgrade           = true
   backup_retention_period             = 7
   copy_tags_to_snapshot               = true
   multi_az                            = true

@@ -4,43 +4,46 @@ variable "db_password" {
   sensitive = true
 }
 
-variable "allowed_ssh_cidr" {
-  type    = string
-  default = "10.0.0.0/24"
-}
-
 provider "aws" {
   region = "eu-central-1"
 }
 
 data "aws_caller_identity" "current" {}
 
-resource "aws_kms_key" "storage" {
-  description             = "KMS key for storage encryption"
-  deletion_window_in_days = 10
+resource "aws_kms_key" "main" {
+  description             = "KMS key for cloud project encryption"
+  deletion_window_in_days = 30
   enable_key_rotation     = true
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid    = "EnableAccountPermissions"
-      Effect = "Allow"
-      Principal = {
-        AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+    Statement = [
+      {
+        Sid    = "EnableRootPermissions"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action   = "kms:*"
+        Resource = "*"
       }
-      Action   = "kms:*"
-      Resource = "*"
-    }]
+    ]
   })
+
+  tags = {
+    Owner       = "Administrator"
+    Environment = "Production"
+  }
 }
 
-#checkov:skip=CKV_AWS_144:Cross-region replication is excluded from this educational project due to additional infrastructure costs.
 resource "aws_s3_bucket" "docs" {
+  #checkov:skip=CKV_AWS_144:Cross-region replication is excluded due to additional infrastructure costs in this educational project.
+
   bucket = "college-docs-prod"
 
   tags = {
-    Owner       = "admin"
-    Environment = "production"
+    Owner       = "Administrator"
+    Environment = "Production"
   }
 }
 
@@ -66,7 +69,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "docs" {
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.storage.arn
+      kms_master_key_id = aws_kms_key.main.arn
     }
   }
 }
@@ -75,14 +78,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "docs" {
   bucket = aws_s3_bucket.docs.id
 
   rule {
-    id     = "archive-old-files"
+    id     = "docs-lifecycle"
     status = "Enabled"
-    filter {}
-
-    transition {
-      days          = 90
-      storage_class = "GLACIER"
-    }
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
@@ -90,13 +87,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "docs" {
   }
 }
 
-#checkov:skip=CKV_AWS_144:Cross-region replication is excluded from this educational project due to additional infrastructure costs.
 resource "aws_s3_bucket" "logs" {
-  bucket = "college-docs-logs"
+  #checkov:skip=CKV_AWS_144:Cross-region replication is excluded due to additional infrastructure costs in this educational project.
+
+  bucket = "college-logs-prod"
 
   tags = {
-    Owner       = "admin"
-    Environment = "production"
+    Owner       = "Administrator"
+    Environment = "Production"
   }
 }
 
@@ -122,7 +120,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "logs" {
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.storage.arn
+      kms_master_key_id = aws_kms_key.main.arn
     }
   }
 }
@@ -131,9 +129,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "logs" {
   bucket = aws_s3_bucket.logs.id
 
   rule {
-    id     = "archive-old-logs"
+    id     = "logs-lifecycle"
     status = "Enabled"
-    filter {}
 
     expiration {
       days = 365
@@ -148,7 +145,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "logs" {
 resource "aws_s3_bucket_logging" "docs" {
   bucket        = aws_s3_bucket.docs.id
   target_bucket = aws_s3_bucket.logs.id
-  target_prefix = "access-logs/"
+  target_prefix = "docs-access-logs/"
 }
 
 resource "aws_s3_bucket_notification" "docs" {
@@ -161,15 +158,7 @@ resource "aws_s3_bucket_notification" "logs" {
 
 resource "aws_security_group" "web" {
   name        = "web-sg"
-  description = "Restricted web server access"
-
-  ingress {
-    description = "SSH from trusted network"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_ssh_cidr]
-  }
+  description = "Security group for web server"
 
   ingress {
     description = "HTTPS access"
@@ -179,17 +168,24 @@ resource "aws_security_group" "web" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  egress {
-    description = "HTTPS outbound traffic"
-    from_port   = 443
-    to_port     = 443
+  ingress {
+    description = "SSH access restricted to administrator IP"
+    from_port   = 22
+    to_port     = 22
     protocol    = "tcp"
+    cidr_blocks = ["10.0.0.0/24"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
   }
 
   tags = {
-    Owner       = "admin"
-    Environment = "production"
+    Owner       = "Administrator"
+    Environment = "Production"
   }
 }
 
@@ -206,6 +202,11 @@ resource "aws_iam_role" "ec2" {
       Action = "sts:AssumeRole"
     }]
   })
+
+  tags = {
+    Owner       = "Administrator"
+    Environment = "Production"
+  }
 }
 
 resource "aws_iam_instance_profile" "web" {
@@ -229,29 +230,27 @@ resource "aws_iam_role" "rds_monitoring" {
 }
 
 resource "aws_db_instance" "main" {
-  engine                              = "mysql"
-  engine_version                      = "8.0"
-  instance_class                      = "db.t3.micro"
-  allocated_storage                   = 20
-  username                            = "admin"
-  password                            = var.db_password
-  publicly_accessible                 = false
-  storage_encrypted                   = true
-  kms_key_id                          = aws_kms_key.storage.arn
-  skip_final_snapshot                 = false
-  backup_retention_period              = 7
-  deletion_protection                 = true
-  auto_minor_version_upgrade          = true
+  identifier             = "college-db"
+  engine                 = "mysql"
+  instance_class         = "db.t3.micro"
+  allocated_storage      = 20
+  username               = "admin"
+  password               = var.db_password
+  publicly_accessible    = false
+  storage_encrypted      = true
+  kms_key_id             = aws_kms_key.main.arn
+  skip_final_snapshot    = false
+  backup_retention_period = 7
+  multi_az               = true
   iam_database_authentication_enabled = true
-  copy_tags_to_snapshot               = true
-  multi_az                            = true
-  enabled_cloudwatch_logs_exports     = ["error", "general", "slowquery"]
-  monitoring_interval                 = 60
-  monitoring_role_arn                 = aws_iam_role.rds_monitoring.arn
+  enabled_cloudwatch_logs_exports = ["audit", "error", "general", "slowquery"]
+
+  monitoring_interval = 60
+  monitoring_role_arn = aws_iam_role.rds_monitoring.arn
 
   tags = {
-    Owner       = "admin"
-    Environment = "production"
+    Owner       = "Administrator"
+    Environment = "Production"
   }
 }
 
@@ -273,7 +272,8 @@ resource "aws_instance" "web" {
   }
 
   tags = {
-    Owner       = "admin"
-    Environment = "production"
+    Name        = "college-web"
+    Owner       = "Administrator"
+    Environment = "Production"
   }
 }

@@ -1,5 +1,7 @@
-DB_HOST = "db.internal.local"
-DB_USER = "portal"
-DB_PASSWORD = "Pa$$w0rd2024"
-API_TOKEN = "ghp_1234567890abcdefghijklmnopqrstuvwxyzAB"
-DEBUG = True
+import os
+
+DB_HOST = os.getenv("DB_HOST", "db.internal.local")
+DB_USER = os.getenv("DB_USER", "portal")
+DB_PASSWORD = os.getenv("DB_PASSWORD")
+API_TOKEN = os.getenv("API_TOKEN")
+DEBUG = False

@@ -14,21 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Install Checkov
         run: pip install checkov
-
       - name: Scan Terraform
         run: checkov -f main.tf --framework terraform
 
-          secret-scan:
+  secret-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Install detect-secrets
         run: pip install detect-secrets
-
       - name: Scan for secrets
         run: detect-secrets scan | grep -q "hashed_secret" && exit 1 || exit 0
-        

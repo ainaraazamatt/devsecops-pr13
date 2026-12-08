@@ -169,7 +169,7 @@ resource "aws_security_group" "web" {
   }
 
   ingress {
-    description = "SSH access restricted to administrator IP"
+    description = "SSH access restricted to administrator network"
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
@@ -177,9 +177,10 @@ resource "aws_security_group" "web" {
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "Allow outbound HTTPS traffic only"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
 
@@ -230,20 +231,27 @@ resource "aws_iam_role" "rds_monitoring" {
 }
 
 resource "aws_db_instance" "main" {
-  identifier             = "college-db"
-  engine                 = "mysql"
-  instance_class         = "db.t3.micro"
-  allocated_storage      = 20
-  username               = "admin"
-  password               = var.db_password
-  publicly_accessible    = false
-  storage_encrypted      = true
-  kms_key_id             = aws_kms_key.main.arn
-  skip_final_snapshot    = false
-  backup_retention_period = 7
-  multi_az               = true
+  identifier                          = "college-db"
+  engine                              = "mysql"
+  instance_class                      = "db.t3.micro"
+  allocated_storage                   = 20
+  username                            = "admin"
+  password                            = var.db_password
+  publicly_accessible                 = false
+  storage_encrypted                   = true
+  kms_key_id                          = aws_kms_key.main.arn
+  skip_final_snapshot                 = false
+  backup_retention_period             = 7
+  copy_tags_to_snapshot               = true
+  multi_az                            = true
   iam_database_authentication_enabled = true
-  enabled_cloudwatch_logs_exports = ["audit", "error", "general", "slowquery"]
+
+  enabled_cloudwatch_logs_exports = [
+    "audit",
+    "error",
+    "general",
+    "slowquery"
+  ]
 
   monitoring_interval = 60
   monitoring_role_arn = aws_iam_role.rds_monitoring.arn
